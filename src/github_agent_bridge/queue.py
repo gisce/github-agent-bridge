@@ -150,7 +150,8 @@ class JobQueue:
     ) -> tuple[Job | None, str]:
         self._ensure_initialized()
         source_key = source_key or n.message_id
-        ctx = extract_github_context(n.body)
+        source_context = n.source_context if source == "webhook" else None
+        ctx = source_context or extract_github_context(n.body)
         head_sha = str(n.metadata.get("github_head_sha") or "").lower()
         if source == "webhook" and ctx.is_pull_request and head_sha:
             ctx = replace(ctx, commit_sha=head_sha)
@@ -164,13 +165,14 @@ class JobQueue:
             n.body,
             policy.bot_logins,
             message_id=n.message_id,
+            context=source_context,
         )
         action = (
             bridge_action_for_resolved_event(resolved_event, ctx, policy.bot_logins)
             if resolved_event is not None
             else None
         ) or parsed_action
-        intent = classify_work_intent(n.subject, n.body, policy.bot_logins)
+        intent = classify_work_intent(n.subject, n.body, policy.bot_logins, context=source_context)
         metadata: dict[str, object] = {
             "received_at": n.received_at,
             "source_received_at": n.source_received_at,

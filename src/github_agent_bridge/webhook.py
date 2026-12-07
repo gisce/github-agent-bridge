@@ -11,7 +11,7 @@ from typing import Any
 
 from .actors import default_gh_bin, resolve_github_event_occurrence
 from .actionability import feedback_authorization_from_webhook
-from .models import Notification, ResolvedGitHubEvent, utc_now
+from .models import GitHubContext, Notification, ResolvedGitHubEvent, utc_now
 from .ingestion_contract import canonical_event_identity
 from .parser import classify_github_action
 from .persistence import Database, WebhookRepository
@@ -463,6 +463,34 @@ def webhook_notification(
             url += f"#issuecomment-{comment_id}"
     if not url.startswith("https://github.com/"):
         return None
+    # The signed payload, not hyperlinks in its body, identifies the source.
+    object_targets = {
+        "issue_comment": ("issue_comment", "comment_id"),
+        "pull_request_review_comment": ("review_comment", "review_comment_id"),
+        "pull_request_review": ("review", "review_id"),
+        "commit_comment": ("commit_comment", "commit_comment_id"),
+        "workflow_run": ("workflow_run", "workflow_run_id"),
+    }
+    target_kind, id_field = object_targets.get(event_name, ("issue", None))
+    ids = {}
+    if id_field:
+        source_id = source.get("id")
+        if type(source_id) is not int or source_id <= 0:
+            return None
+        ids[id_field] = source_id
+    commit_sha = source.get("commit_id") if event_name == "commit_comment" else None
+    if target_kind == "commit_comment" and not commit_sha:
+        return None
+    if target_kind not in {"commit_comment", "workflow_run"} and not number:
+        return None
+    context = GitHubContext(
+        urls=[url],
+        repo=repo.lower(),
+        issue_number=number,
+        target_kind=target_kind,
+        commit_sha=commit_sha,
+        **ids,
+    )
     if event_name == "workflow_run":
         body = "Workflow run failed (conclusion: failure)."
     elif event_name == "pull_request" and action == "closed":
@@ -492,7 +520,8 @@ def webhook_notification(
         message_id=message_id,
         subject=f"[{repo}] {title}{suffix}",
         from_addr=f"{login} <notifications@github.com>",
-        body=f"{body}\n\n{url}",
+        body=body,
+        source_context=context,
         received_at=received_at,
         source_received_at=received_at,
         auth={"spf": True, "dkim": True, "dmarc": True},
@@ -541,6 +570,7 @@ def webhook_notification(
         notification.body,
         bot_logins,
         message_id=notification.message_id,
+        context=context,
     ) == "archive_notification" and feedback_actionability in {
         "ignored",
         "not_applicable",

@@ -77,15 +77,17 @@ def test_redacted_transport_fixtures_share_the_event_contract(case):
         ("webhook", case["webhook"]["delivery_id"], webhook),
         ("email", email.message_id, email),
     ):
-        ctx = extract_github_context(notification.body)
+        ctx = notification.source_context or extract_github_context(notification.body)
         action = classify_github_action(
             notification.subject,
             notification.body,
             BOT_LOGINS,
             message_id=notification.message_id,
+            context=notification.source_context,
         )
         intent = classify_work_intent(
-            notification.subject, notification.body, BOT_LOGINS
+            notification.subject, notification.body, BOT_LOGINS,
+            context=notification.source_context,
         )
         if action in {"archive_notification", "submit_review", "sync_after_merge"}:
             intent = "review_only"

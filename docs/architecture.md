@@ -44,6 +44,11 @@ UI restart does not interrupt GitHub delivery. `webhookCanaryRepos` constrains
 dual ingestion in `canary`; the global `enabledRepos` guard applies to every
 transport.
 
+Verified webhook payloads populate the queue's source context directly (repository,
+thread, object ID and source URL). Comment bodies remain separate: hyperlinks
+inside them are task context, not inputs to source identity, deduplication or
+reaction targeting. The legacy email adapter still resolves its own source.
+
 ### IMAP reader
 
 `ImapReader` fetches GitHub notification emails, parses metadata, and enqueues durable `Notification` jobs.
