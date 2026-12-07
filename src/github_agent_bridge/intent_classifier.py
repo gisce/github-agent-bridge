@@ -155,7 +155,6 @@ def assert_openclaw_model_run_supported(
     output = proc.stdout + proc.stderr
     required = (
         "Usage: openclaw infer model run",
-        "--local",
         "--prompt",
         "--json",
         "--model",
@@ -311,12 +310,12 @@ def classify_notification_with_llm(
     node_bin = configured_node_bin(cfg.node_bin)
     assert_openclaw_model_run_supported(cfg.openclaw_bin, node_bin)
     prompt = build_intent_prompt(n, ctx, parser_result, prompt_template, policy=policy, agent=agent)
+    # Gateway raw inference stays tool-less without requiring offline state ownership.
     cmd = [
         cfg.openclaw_bin,
         "infer",
         "model",
         "run",
-        "--local",
         "--json",
         "--prompt",
         prompt,

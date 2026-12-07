@@ -7,7 +7,7 @@ This guide shows how to install `github-agent-bridge` for a new OpenClaw deploym
 Before installing the bridge, have these ready:
 
 - Python 3.11 or newer.
-- OpenClaw CLI installed with `openclaw infer model run --local --prompt --json` support for the intent classifier.
+- OpenClaw CLI installed with `openclaw infer model run --prompt --json` support and access to a running Gateway for the intent classifier.
 - GitHub CLI (`gh`) installed and authenticated as the GitHub user/bot that should react to comments.
 - For webhook ingestion: a public HTTPS endpoint, a per-owner webhook secret, and a reverse proxy to the socket-activated ingress.
 - For IMAP ingestion or fallback: an inbox that receives GitHub notifications and IMAP access, usually through an app password.

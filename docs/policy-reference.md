@@ -770,14 +770,14 @@ Agents must also apply the comment value rule before posting: comment only when 
 
 `intentClassifier` controls an optional enqueue-time LLM classifier for trusted GitHub comments and reviews. It is disabled by default; when enabled, the bridge calls OpenClaw with the packaged `prompt_rules/intent_classifier.md` prompt or `promptOverrides.rules.intent_classifier`, expects JSON output, and uses the result only when confidence is high enough. Webhook comment/review parser results are still guarded even when the classifier is disabled: only a high-confidence applied classifier result, or the explicit structured `pr_authored_by_bot` feedback path, may keep/elevate webhook comment work to `work_allowed`. Low-confidence, invalid, timed-out, failed, or disabled webhook comment/review classifier paths fall back to `review_only`; email ingestion keeps the deterministic parser result for backward compatibility.
 
-Classifier calls use `openclaw infer model run --local --prompt --json`, not
-`openclaw agent exec`. This uses OpenClaw's raw model inference path, which does
+Classifier calls use `openclaw infer model run --prompt --json`, not
+`openclaw agent exec`. This uses raw model inference through the Gateway, which does
 not start a coding-agent turn, load repository tools, load bundled MCP servers,
 or include prior session transcript. The bridge verifies the `openclaw infer
 model run --help` contract before classification, retries once, limits
 classifier subprocess concurrency, and treats failure as `review_only` for
-webhook comments/reviews. Deployments that enable the classifier must run an
-OpenClaw CLI that exposes `infer model run`, `--local`, `--prompt`, `--json`,
+webhook comments/reviews. Deployments that enable the classifier must provide a running Gateway and an
+OpenClaw CLI that exposes `infer model run`, `--prompt`, `--json`,
 `--model`, and `--thinking`.
 Normal executor, feedback-learning, and interactive gateway calls still need
 suitable OpenClaw concurrency headroom; see

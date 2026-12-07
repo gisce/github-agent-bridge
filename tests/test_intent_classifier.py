@@ -258,7 +258,7 @@ def test_classify_notification_with_llm_uses_toolless_model_run(monkeypatch):
                 cmd,
                 0,
                 "Usage: openclaw infer model run\n"
-                "--local\n--prompt <text>\n--json\n--model <provider/model>\n"
+                "--prompt <text>\n--json\n--model <provider/model>\n"
                 "--thinking <level>\n",
                 "",
             )
@@ -303,7 +303,8 @@ def test_classify_notification_with_llm_uses_toolless_model_run(monkeypatch):
         )
 
     classifier_calls = [(cmd, kwargs) for cmd, kwargs in calls if cmd[-1] != "--help"]
-    assert [cmd[:5] for cmd, _ in classifier_calls] == [["/tmp/openclaw", "infer", "model", "run", "--local"]] * 2
+    assert [cmd[:4] for cmd, _ in classifier_calls] == [["/tmp/openclaw", "infer", "model", "run"]] * 2
+    assert all("--local" not in cmd for cmd, _ in classifier_calls)
     assert all("--prompt" in cmd for cmd, _ in classifier_calls)
     assert all("Event JSON:" in cmd[cmd.index("--prompt") + 1] for cmd, _ in classifier_calls)
     assert all("--code-mode" not in cmd and "agent" not in cmd for cmd, _ in classifier_calls)
@@ -320,7 +321,7 @@ def test_classifier_resolves_env_node_from_bridge_setting(tmp_path, monkeypatch)
     node.write_text(
         "#!/bin/sh\n"
         "case \"$*\" in\n"
-        "  *--help*) printf '%s\\n' 'Usage: openclaw infer model run' '--local' "
+        "  *--help*) printf '%s\\n' 'Usage: openclaw infer model run' "
         "'--prompt <text>' '--json' '--model <provider/model>' '--thinking <level>' ;;\n"
         "  *) printf '%s\\n' "
         "'{\"addressed_to_agent\":true,\"action\":\"reply_comment\","
@@ -401,7 +402,6 @@ def test_openclaw_model_run_cli_accepts_classifier_contract():
     output = proc.stdout + proc.stderr
     assert proc.returncode == 0
     assert "Usage: openclaw infer model run" in output
-    assert "--local" in output
     assert "--prompt <text>" in output
     assert "--json" in output
     assert "--model <provider/model>" in output
@@ -418,7 +418,7 @@ def test_classify_notification_with_llm_reports_timeout_without_prompt(monkeypat
                 cmd,
                 0,
                 "Usage: openclaw infer model run\n"
-                "--local\n--prompt <text>\n--json\n--model <provider/model>\n"
+                "--prompt <text>\n--json\n--model <provider/model>\n"
                 "--thinking <level>\n",
                 "",
             )
@@ -455,7 +455,7 @@ def test_classify_notification_with_llm_retries_once(monkeypatch):
                 cmd,
                 0,
                 "Usage: openclaw infer model run\n"
-                "--local\n--prompt <text>\n--json\n--model <provider/model>\n"
+                "--prompt <text>\n--json\n--model <provider/model>\n"
                 "--thinking <level>\n",
                 "",
             )
