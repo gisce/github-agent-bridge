@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.88.6 (2026-12-07)
+
+### Bug Fixes
+
+- Route intent classifier inference through the Gateway
+  ([`3781c7e`](https://github.com/gisce/github-agent-bridge/commit/3781c7ea2068d75a51d49c97f4bbd7ad9f5f96d2))
+
+
 ## v0.88.5 (2026-11-27)
 
 ### Bug Fixes
