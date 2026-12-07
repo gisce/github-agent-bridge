@@ -95,6 +95,7 @@ class Notification:
     source_received_at: str | None = None
     auth: dict[str, bool] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    source_context: GitHubContext | None = None
 
 
 @dataclass(frozen=True)

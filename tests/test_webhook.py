@@ -16,7 +16,6 @@ from github_agent_bridge import backend
 from github_agent_bridge.actors import TriggerActor
 from github_agent_bridge.backend import DashboardConfig, _encode_session, _read_request_body_limited, _sign, create_app, create_webhook_app
 from github_agent_bridge.models import Notification, ResolvedGitHubEvent
-from github_agent_bridge.parser import extract_github_context
 from github_agent_bridge.policy import Policy
 from github_agent_bridge.queue import JobQueue
 from github_agent_bridge.webhook import (
@@ -141,7 +140,8 @@ def test_pull_request_issue_comment_normalizes_to_pull_request_target():
     )
 
     assert notification is not None
-    ctx = extract_github_context(notification.body)
+    ctx = notification.source_context
+    assert ctx is not None
     assert ctx.short_url == (
         "https://github.com/gisce/github-agent-bridge/pull/191"
         "#issuecomment-5948901951"
@@ -433,6 +433,7 @@ def commit_comment_payload(*, comment_id: int = 778899) -> bytes:
         "comment": {
             "id": comment_id,
             "body": "@giscebot investigate this",
+            "commit_id": "abcdef123456",
             "html_url": (
                 "https://github.com/gisce/github-agent-bridge/commit/abcdef123456"
                 f"#commitcomment-{comment_id}"
@@ -828,6 +829,33 @@ def test_webhook_canary_enqueues_enabled_actionable_repository_once(tmp_path):
         assert con.execute(
             "SELECT enqueue_status,job_id FROM webhook_shadow_receipts"
         ).fetchone() == ("enqueued", first.json()["job_id"])
+
+
+def test_webhook_keeps_source_identity_when_body_links_another_comment(tmp_path):
+    event = json.loads(actionable_issue_comment_payload())
+    event["comment"]["body"] += " https://github.com/gisce/other-repo/pull/42#discussion_r123"
+    payload = json.dumps(event).encode()
+    config = DashboardConfig(
+        db=tmp_path / "bridge.sqlite3",
+        require_auth=False,
+        webhook_secrets=(SECRET,),
+        webhook_mode="canary",
+        webhook_policy=canary_policy(tmp_path),
+    )
+    client = TestClient(create_app(config))
+
+    first = client.post("/api/webhooks/github", content=payload, headers=signed_headers(payload))
+    retry = client.post("/api/webhooks/github", content=payload, headers=signed_headers(payload))
+
+    assert first.json()["enqueue_status"] == "enqueued"
+    assert retry.json()["enqueue_status"] == "duplicate"
+    with sqlite3.connect(config.db) as con:
+        work_key, context = con.execute("SELECT work_key, context_json FROM jobs").fetchone()
+        assert work_key == "gisce/github-agent-bridge#191"
+        assert json.loads(context)["comment_id"] == 5948901951
+        assert con.execute("SELECT DISTINCT event_key FROM ingest_receipts").fetchall() == [
+            ("issue_comment:created:gisce/github-agent-bridge:5948901951",)
+        ]
 
 
 def test_webhook_canary_does_not_claim_non_actionable_comment_before_email(tmp_path, monkeypatch):

@@ -97,7 +97,13 @@ def _looks_like_pr_thread(subject: str, body: str) -> bool:
     return bool(re.search(r"\bpr #\d+\b|\bpull request #\d+\b", text) or re.search(r"github\.com/[^/]+/[^/]+/pull/\d+", text))
 
 
-def classify_work_intent(subject: str, body: str, bot_logins: set[str] | None = None) -> str:
+def classify_work_intent(
+    subject: str,
+    body: str,
+    bot_logins: set[str] | None = None,
+    *,
+    context: GitHubContext | None = None,
+) -> str:
     text = f"{subject}\n{body}".lower()
     flags = github_event_flags(subject, body, bot_logins)
     asks_review = flags["review_requested"] or _contains_any(text, REVIEW_ONLY_PATTERNS)
@@ -107,7 +113,8 @@ def classify_work_intent(subject: str, body: str, bot_logins: set[str] | None = 
     # PR threads are review/discussion by default. Do not mutate a contributor's
     # branch from PR comments unless the human explicitly asks for implementation
     # or assigns the bot to own the PR/issue work.
-    if _looks_like_pr_thread(subject, body) and not asks_implementation:
+    is_pr = context.is_pull_request if context is not None else _looks_like_pr_thread(subject, body)
+    if is_pr and not asks_implementation:
         return "review_only"
     return "work_allowed"
 
@@ -146,11 +153,16 @@ def classify_github_action(
     bot_logins: set[str] | None = None,
     *,
     message_id: str | None = None,
+    context: GitHubContext | None = None,
 ) -> str:
     text = f"{subject}\n{body}".lower()
     flags = github_event_flags(subject, body, bot_logins)
-    ctx = extract_github_context(body)
-    if re.search(r"github\.com/[^/]+/[^/]+/actions/runs/\d+", text) and _contains_any(text, WORKFLOW_RUN_FAILED_PATTERNS):
+    ctx = context if context is not None else extract_github_context(body)
+    workflow_run = (
+        ctx.target_kind == "workflow_run" if context is not None
+        else re.search(r"github\.com/[^/]+/[^/]+/actions/runs/\d+", text)
+    )
+    if workflow_run and _contains_any(text, WORKFLOW_RUN_FAILED_PATTERNS):
         return "workflow_run_failed"
     if _is_merge_notification(text, ctx, message_id):
         return "sync_after_merge"
@@ -160,7 +172,8 @@ def classify_github_action(
     # also says the bot was assigned to the thread.
     if flags["review_requested"]:
         return "submit_review"
-    if flags["copilot_review"] or "pullrequestreview" in text:
+    review = ctx.target_kind == "review" if context is not None else "pullrequestreview" in text
+    if flags["copilot_review"] or review:
         return "reply_comment"
     if _contains_any(text, ISSUE_CREATION_PATTERNS):
         return "open_issue"
