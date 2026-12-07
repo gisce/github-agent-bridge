@@ -824,6 +824,12 @@ comments are rejected and never reach agent prompts. It uses the dedicated
 The classifier prompt defaults to packaged `prompt_rules/feedback_classifier.md`;
 override it with `policy.json` `promptOverrides.rules.feedback_classifier`.
 
+If SQLite reports `SQLITE_FULL` while processing an event, the pass stops
+without attempting more writes, prints a JSON `storage_error` (including the
+original error if saving an error proposal failed), and exits with status 1.
+Check available space, inodes and any storage quotas, then rerun the pass.
+Events for which no proposal was written remain pending.
+
 The learning pass model is independent from the model used by normal GitHub
 work agents. Configure it in `policy.json`:
 

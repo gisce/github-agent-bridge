@@ -1,9 +1,10 @@
+from dataclasses import replace
 import json
 import sqlite3
 
 import pytest
 
-from github_agent_bridge import feedback
+from github_agent_bridge import cli, feedback
 from github_agent_bridge.models import GitHubContext, Notification
 from github_agent_bridge.policy import Policy, Route
 from github_agent_bridge.queue import JobQueue
@@ -817,6 +818,57 @@ def test_learn_from_events_can_fail_closed_when_model_override_is_not_allowed(tm
     assert seen_models == ["openai/gpt-5.4-mini"]
     assert result["errors"] == 1
     assert feedback.list_proposals(db, status="error")[0]["model"] == "openai/gpt-5.4-mini"
+
+
+@pytest.mark.parametrize("classifier_fails", [True, False])
+def test_feedback_learn_stops_on_sqlite_full(tmp_path, monkeypatch, capsys, classifier_fails):
+    db = tmp_path / "q.sqlite3"
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"feedbackLearning": {"enabled": true}}')
+    JobQueue(db)
+    for i in (10, 11):
+        url = f"https://github.com/gisce/erp/pull/1#issuecomment-{i}"
+        event = replace(notification(body=url), message_id=f"<{i}@github.com>")
+        ctx = GitHubContext([url], "gisce/erp", 1, comment_id=i)
+        assert feedback.capture_feedback(db, event, ctx, "reply_comment", "auto_trusted", "review_only")
+    pending_ids = [event["id"] for event in feedback.pending_events(db)]
+    classified = []
+    writes = []
+
+    def classify(event, **kwargs):
+        classified.append(event["id"])
+        if classifier_fails:
+            raise RuntimeError("OpenClaw log file append failed")
+        return {
+            "event_id": event["id"],
+            "is_feedback": False,
+            "scope": event["scope"],
+            "type": "domain_context",
+            "rule": "",
+            "confidence": 0.0,
+            "reason": "Not reusable",
+        }
+
+    def fail_write(self, proposal):
+        writes.append((proposal.event_id, proposal.status))
+        exc = sqlite3.OperationalError("database or disk is full")
+        exc.sqlite_errorcode = sqlite3.SQLITE_FULL
+        raise exc
+
+    monkeypatch.setattr(feedback, "classify_event_with_llm", classify)
+    monkeypatch.setattr(feedback.FeedbackRepository, "store_proposal", fail_write)
+
+    assert cli.main(["--db", str(db), "--policy", str(policy), "feedback-learn"]) == 1
+    assert classified == pending_ids[:1]
+    assert writes == [(classified[0], "error" if classifier_fails else "rejected")]
+    result = json.loads(capsys.readouterr().out)
+    expected_error = {"event_id": classified[0], "error": "database or disk is full"}
+    if classifier_fails:
+        expected_error["original_error"] = "OpenClaw log file append failed"
+    assert result["storage_error"] == expected_error
+    assert result["processed"] == result["errors"] == 1
+    assert result["proposals"] == []
+    assert [event["id"] for event in feedback.pending_events(db)] == pending_ids
 
 
 def test_learn_from_events_rejects_task_specific_comments(tmp_path, monkeypatch):

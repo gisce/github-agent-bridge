@@ -492,7 +492,9 @@ def learn_from_events(
     events = pending_events(db_path, limit=limit)
     proposals = []
     reacted = 0
-    for event in events:
+    processed = 0
+    storage_error = None
+    for processed, event in enumerate(events, start=1):
         try:
             event = persist_resolved_review_comment_source(db_path, event, gh_bin=gh_bin)
             agent = route_agent_for_event(event, policy)
@@ -528,6 +530,9 @@ def learn_from_events(
             if stored["status"] == "approved" and react_to_feedback_comment(event, gh_bin=gh_bin):
                 reacted += 1
         except Exception as exc:
+            if isinstance(exc, sqlite3.Error) and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+                storage_error = {"event_id": event["id"], "error": str(exc)}
+                break
             fallback = {
                 "event_id": event["id"],
                 "is_feedback": False,
@@ -537,16 +542,29 @@ def learn_from_events(
                 "confidence": 0.0,
                 "reason": "classification failed",
             }
-            proposals.append(store_proposal(db_path, fallback, auto_approve_confidence, model=model or "", error=str(exc)))
-    return {
-        "processed": len(events),
+            try:
+                proposals.append(store_proposal(db_path, fallback, auto_approve_confidence, model=model or "", error=str(exc)))
+            except sqlite3.Error as store_exc:
+                if getattr(store_exc, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
+                    raise
+                storage_error = {
+                    "event_id": event["id"],
+                    "error": str(store_exc),
+                    "original_error": str(exc),
+                }
+                break
+    result = {
+        "processed": processed,
         "approved": sum(1 for item in proposals if item["status"] == "approved"),
         "proposed": sum(1 for item in proposals if item["status"] == "proposed"),
         "rejected": sum(1 for item in proposals if item["status"] == "rejected"),
-        "errors": sum(1 for item in proposals if item["status"] == "error"),
+        "errors": sum(1 for item in proposals if item["status"] == "error") + int(storage_error is not None),
         "reacted": reacted,
         "proposals": proposals,
     }
+    if storage_error is not None:
+        result["storage_error"] = storage_error
+    return result
 
 
 def list_proposals(db_path: str | Path, status: str = "", limit: int = 20) -> list[dict[str, Any]]:
