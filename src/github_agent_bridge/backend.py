@@ -6,6 +6,7 @@ import base64
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 import json
+import logging
 import os
 import shutil
 import secrets
@@ -57,6 +58,9 @@ from .webhook import (
     verify_signature,
     webhook_notification,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_HOST = os.getenv("GITHUB_AGENT_BRIDGE_DASHBOARD_HOST", "127.0.0.1")
@@ -607,7 +611,9 @@ async def _session_stream_events(db: str | Path, job_id: int, *, after_id: int |
             transcript = queries.job_session_transcript(job_id, limit=500)
         except sqlite3.OperationalError as exc:
             if not _is_sqlite_contention_error(exc):
-                raise
+                # SSE headers have already been sent; the HTTP 503 handler cannot respond.
+                logger.exception("Session stream ended after a database read failed for job %s", job_id)
+                return
             events = []
             transcript = []
         for event in events:
