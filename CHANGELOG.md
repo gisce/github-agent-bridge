@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.88.7 (2026-12-07)
+
+### Bug Fixes
+
+- Preserve structured webhook source context
+  ([`c60291e`](https://github.com/gisce/github-agent-bridge/commit/c60291ef9b9287977c4559b47eef998ab8e9c4ac))
+
+
 ## v0.88.6 (2026-12-07)
 
 ### Bug Fixes
