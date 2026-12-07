@@ -113,11 +113,12 @@ count. Otherwise four busy workers can fill a four-slot OpenClaw queue and
 starve other gateway work.
 
 The enqueue-time intent classifier is deliberately different: the bridge calls
-`openclaw infer model run --local --prompt --json` for a one-shot raw model
-classification. This avoids both the long-lived Gateway session path and the
-`agent exec` coding-agent tool surface for the permission decision. The OpenClaw
-CLI on classifier hosts must expose `openclaw infer model run` with `--local`,
-`--prompt`, `--json`, `--model`, and `--thinking`; the bridge checks that
+`openclaw infer model run --prompt --json` for a one-shot raw model
+classification through the running Gateway. This avoids persistent sessions and
+the `agent exec` coding-agent tool surface. Do not pass `--local`: OpenClaw
+requires exclusive offline state ownership for that mode. The OpenClaw CLI
+must expose `openclaw infer model run` with `--prompt`, `--json`, `--model`, and
+`--thinking`; the bridge checks that
 contract before invoking the classifier. The raw model inference path does not
 load repository tools, bundled MCP servers, or session transcript. The bridge
 limits classifier subprocess concurrency, retries once, and treats webhook
