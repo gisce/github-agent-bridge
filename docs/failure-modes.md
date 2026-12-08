@@ -6,6 +6,7 @@ Known failures and expected containment behavior.
 | --- | --- | --- |
 | Invalid webhook signature | Delivery is rejected before persistence or enqueue. | Verify the owner-specific secret and proxy preserves raw request bytes. |
 | Webhook delivery gap | IMAP may win the canonical event during the fallback phase. | Run `gab audit-webhook`, inspect hook deliveries and the webhook exception queue; do not disable IMAP until the gap is explained. |
+| IMAP abort or unexpected TLS EOF | The reader reconnects after 1s, then after 2s if needed, and resumes from the saved UID. If both retries fail, the reader run fails visibly. Other TLS errors are not added to this retry policy. | If failures persist, check the IMAP server and network path. |
 | IMAP burst backlog | Reader enqueues oldest-first and never waits for agents. | Monitor pending age and worker capacity. |
 | Agent dispatch timeout | Job becomes `blocked`; unrelated jobs continue. | Inspect `last_error`, then retry or fix policy/agent issue. |
 | Duplicate notification | Notification coalesces into active `work_key`. | No action unless coalescing count is suspiciously high. |
