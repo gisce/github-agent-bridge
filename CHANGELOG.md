@@ -2,6 +2,26 @@
 
 <!-- version list -->
 
+## v0.88.8 (2026-12-09)
+
+### Bug Fixes
+
+- Persist feedback auto-approvals atomically
+  ([`91a6f2f`](https://github.com/gisce/github-agent-bridge/commit/91a6f2ffd0646db27a89d6bacb7c27ba3e108c92))
+
+- Preserve executor failures during concurrent shutdown
+  ([`21c423f`](https://github.com/gisce/github-agent-bridge/commit/21c423fee926374d9f07e93788301bc679d1bb3f))
+
+- Retry unexpected TLS EOF in the IMAP reader
+  ([`076110e`](https://github.com/gisce/github-agent-bridge/commit/076110e7fa29c01b528d0c3a5ca45c95489af86d))
+
+- Stop feedback learning when SQLite runs out of space
+  ([`4c7ac65`](https://github.com/gisce/github-agent-bridge/commit/4c7ac65d1b80af891ad6cdde1741ebfbf0aa30e1))
+
+- Supervise executor outbox publishers
+  ([`61249cf`](https://github.com/gisce/github-agent-bridge/commit/61249cf0472895d6dc8c78442cff49127bc4b79b))
+
+
 ## v0.88.7 (2026-12-07)
 
 ### Bug Fixes
