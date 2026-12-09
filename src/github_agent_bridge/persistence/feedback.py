@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
@@ -217,71 +218,53 @@ class FeedbackRepository:
             else {}
         )
 
-    def upsert_rule(
-        self,
-        *,
-        rule_id: str,
-        scope: str,
-        rule_type: str,
-        rule: str,
-        confidence: float,
-        source_events: list[str],
-        now: str,
-    ) -> FeedbackRule:
+    def upsert_rule(self, rule: FeedbackRule) -> FeedbackRule:
         with self.database.transaction(
             TransactionMode.IMMEDIATE,
             operation="feedback.upsert_rule",
         ) as con:
-            row = con.execute(
-                "SELECT * FROM feedback_rules WHERE id=?", (rule_id,)
-            ).fetchone()
-            if row:
-                events = sorted(
-                    set(
-                        json.loads(row["source_events_json"] or "[]")
-                        + source_events
-                    )
-                )
-                confidence = max(float(row["confidence"]), confidence)
-                observations = int(row["observations"]) + 1
-                con.execute(
-                    """UPDATE feedback_rules
-                    SET confidence=?, last_seen=?, source_events_json=?, observations=?
-                    WHERE id=?""",
-                    (
-                        confidence,
-                        now,
-                        json.dumps(
-                            events, ensure_ascii=False, sort_keys=True
-                        ),
-                        observations,
-                        rule_id,
-                    ),
-                )
-            else:
-                con.execute(
-                    """INSERT INTO feedback_rules(
-                        id, scope, type, confidence, rule, created_at, last_seen,
-                        source_events_json, observations
-                    ) VALUES(?,?,?,?,?,?,?,?,?)""",
-                    (
-                        rule_id,
-                        scope,
-                        rule_type,
-                        confidence,
-                        rule,
-                        now,
-                        now,
-                        json.dumps(
-                            source_events, ensure_ascii=False, sort_keys=True
-                        ),
-                        1,
-                    ),
-                )
-            stored = con.execute(
-                "SELECT * FROM feedback_rules WHERE id=?", (rule_id,)
-            ).fetchone()
-            return self._rule_from_row(stored)
+            return self._upsert_rule(con, rule)
+
+    def _upsert_rule(self, con: sqlite3.Connection, rule: FeedbackRule) -> FeedbackRule:
+        row = con.execute(
+            "SELECT * FROM feedback_rules WHERE id=?", (rule.id,)
+        ).fetchone()
+        if row:
+            events = sorted(set(json.loads(row["source_events_json"] or "[]") + rule.source_events))
+            con.execute(
+                """UPDATE feedback_rules
+                SET confidence=?, last_seen=?, source_events_json=?, observations=?
+                WHERE id=?""",
+                (
+                    max(float(row["confidence"]), rule.confidence),
+                    rule.last_seen,
+                    json.dumps(events, ensure_ascii=False, sort_keys=True),
+                    int(row["observations"]) + 1,
+                    rule.id,
+                ),
+            )
+        else:
+            con.execute(
+                """INSERT INTO feedback_rules(
+                    id, scope, type, confidence, rule, created_at, last_seen,
+                    source_events_json, observations
+                ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    rule.id,
+                    rule.scope,
+                    rule.type,
+                    rule.confidence,
+                    rule.rule,
+                    rule.created_at,
+                    rule.last_seen,
+                    json.dumps(rule.source_events, ensure_ascii=False, sort_keys=True),
+                    rule.observations,
+                ),
+            )
+        stored = con.execute(
+            "SELECT * FROM feedback_rules WHERE id=?", (rule.id,)
+        ).fetchone()
+        return self._rule_from_row(stored)
 
     def get_rule(self, rule_id: str) -> FeedbackRule | None:
         with self.database.read("feedback.get_rule") as con:
@@ -390,26 +373,39 @@ class FeedbackRepository:
             TransactionMode.DEFERRED,
             operation="feedback.store_proposal",
         ) as con:
-            con.execute(
-                """INSERT OR REPLACE INTO feedback_rule_proposals(
-                    id, event_id, created_at, updated_at, status, scope, type,
-                    confidence, rule, reason, model, error
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    proposal.id,
-                    proposal.event_id,
-                    proposal.created_at,
-                    proposal.updated_at,
-                    proposal.status,
-                    proposal.scope,
-                    proposal.type,
-                    proposal.confidence,
-                    proposal.rule,
-                    proposal.reason,
-                    proposal.model,
-                    proposal.error,
-                ),
-            )
+            self._insert_proposal(con, proposal)
+
+    def store_approved_proposal(self, proposal: FeedbackProposal, rule: FeedbackRule) -> None:
+        """Commit a learned rule and its approval together or leave the event pending."""
+        with self.database.transaction(
+            TransactionMode.IMMEDIATE,
+            operation="feedback.store_approved_proposal",
+        ) as con:
+            self._insert_proposal(con, proposal)
+            self._upsert_rule(con, rule)
+
+    @staticmethod
+    def _insert_proposal(con: sqlite3.Connection, proposal: FeedbackProposal) -> None:
+        con.execute(
+            """INSERT OR REPLACE INTO feedback_rule_proposals(
+                id, event_id, created_at, updated_at, status, scope, type,
+                confidence, rule, reason, model, error
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                proposal.id,
+                proposal.event_id,
+                proposal.created_at,
+                proposal.updated_at,
+                proposal.status,
+                proposal.scope,
+                proposal.type,
+                proposal.confidence,
+                proposal.rule,
+                proposal.reason,
+                proposal.model,
+                proposal.error,
+            ),
+        )
 
     def get_proposal(self, proposal_id: str) -> FeedbackProposal | None:
         with self.database.read("feedback.get_proposal") as con:

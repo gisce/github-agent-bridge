@@ -871,6 +871,77 @@ def test_feedback_learn_stops_on_sqlite_full(tmp_path, monkeypatch, capsys, clas
     assert [event["id"] for event in feedback.pending_events(db)] == pending_ids
 
 
+def test_feedback_learn_retries_auto_approval_after_rule_write_hits_sqlite_full(tmp_path, monkeypatch, capsys):
+    db = tmp_path / "q.sqlite3"
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"feedbackLearning": {"enabled": true}}')
+    JobQueue(db)
+    n = notification()
+    assert feedback.capture_feedback(db, n, context(), "reply_comment", "auto_trusted", "review_only")
+    event_id = feedback.event_id(n)
+    rule = "Read the repository guide before changing project architecture."
+
+    def classify(event, **kwargs):
+        return {
+            "event_id": event["id"],
+            "is_feedback": True,
+            "scope": event["scope"],
+            "type": "operating_rule",
+            "rule": rule,
+            "confidence": 0.91,
+            "reason": "Reusable feedback",
+        }
+
+    monkeypatch.setattr(feedback, "classify_event_with_llm", classify)
+    reactions = []
+    monkeypatch.setattr(feedback, "react_to_feedback_comment", lambda event, **kw: reactions.append(event["id"]) or True)
+
+    # Fill only this test DB, only on the rule write after the proposal INSERT.
+    with sqlite3.connect(db) as con:
+        con.executescript("""
+            CREATE TABLE test_payload (payload BLOB);
+            CREATE TRIGGER test_fill_on_rule_insert BEFORE INSERT ON feedback_rules
+            WHEN EXISTS (SELECT 1 FROM feedback_rule_proposals WHERE status = 'approved')
+            BEGIN
+                INSERT INTO test_payload VALUES (zeroblob(4194304));
+            END;
+        """)
+        max_pages = con.execute("PRAGMA page_count").fetchone()[0] + 32
+
+    read_write = feedback.Database.read_write
+
+    def limit_database_size(self):
+        con = read_write(self)
+        con.execute(f"PRAGMA max_page_count={max_pages}")
+        return con
+
+    args = ["--db", str(db), "--policy", str(policy), "feedback-learn"]
+    with monkeypatch.context() as patch:
+        patch.setattr(feedback.Database, "read_write", limit_database_size)
+        assert cli.main(args) == 1
+
+    failed = json.loads(capsys.readouterr().out)
+    assert failed["storage_error"] == {"event_id": event_id, "error": "database or disk is full"}
+    assert failed["approved"] == 0
+    assert feedback.list_proposals(db) == []
+    assert feedback.list_rules(db) == []
+    assert [event["id"] for event in feedback.pending_events(db)] == [event_id]
+    assert reactions == []
+
+    assert cli.main(args) == 0
+    recovered = json.loads(capsys.readouterr().out)
+    assert recovered["approved"] == 1
+    assert recovered["reacted"] == 1
+    assert reactions == [event_id]
+    [proposal] = feedback.list_proposals(db)
+    [stored_rule] = feedback.list_rules(db)
+    assert proposal["status"] == "approved"
+    assert stored_rule["rule"] == rule
+    assert stored_rule["observations"] == 1
+    assert set(stored_rule["source_events"]) == {event_id, proposal["id"]}
+    assert feedback.pending_events(db) == []
+
+
 def test_learn_from_events_rejects_task_specific_comments(tmp_path, monkeypatch):
     db = tmp_path / "q.sqlite3"
     JobQueue(db)

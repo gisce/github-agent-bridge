@@ -152,6 +152,21 @@ def add_rule(
     confidence: float,
     source_events: list[str] | None = None,
 ) -> dict[str, Any]:
+    repository = _repository(db_path)
+    stored = repository.upsert_rule(
+        _new_rule(scope, rule_type, rule, confidence, source_events or [], utc_now())
+    )
+    return _rule_to_dict(repository, stored)
+
+
+def _new_rule(
+    scope: str,
+    rule_type: str,
+    rule: str,
+    confidence: float,
+    source_events: list[str],
+    now: str,
+) -> FeedbackRule:
     if not 0 <= confidence <= 1:
         raise ValueError("confidence must be between 0 and 1")
     clean_rule = compact(rule, 600)
@@ -162,19 +177,17 @@ def add_rule(
     if not clean_rule:
         raise ValueError("rule is required")
 
-    now = utc_now()
-    rule_id = canonical_key(scope, rule_type, clean_rule)
-    repository = _repository(db_path)
-    stored = repository.upsert_rule(
-        rule_id=rule_id,
+    return FeedbackRule(
+        id=canonical_key(scope, rule_type, clean_rule),
         scope=scope,
-        rule_type=rule_type,
+        type=rule_type,
         rule=clean_rule,
         confidence=confidence,
-        source_events=sorted(set(source_events or [])),
-        now=now,
+        source_events=sorted(set(source_events)),
+        created_at=now,
+        last_seen=now,
+        observations=1,
     )
-    return _rule_to_dict(repository, stored)
 
 
 def proposal_id(event_id: str, scope: str, rule_type: str, rule: str) -> str:
@@ -332,32 +345,28 @@ def store_proposal(
         status = "proposed"
     pid = proposal_id(proposal["event_id"], proposal["scope"], proposal["type"], proposal["rule"] or proposal.get("reason", ""))
     repository = _repository(db_path)
-    repository.store_proposal(
-        FeedbackProposal(
-            id=pid,
-            event_id=proposal["event_id"],
-            created_at=now,
-            updated_at=now,
-            status=status,
-            scope=proposal["scope"],
-            type=proposal["type"],
-            confidence=proposal["confidence"],
-            rule=proposal["rule"],
-            reason=proposal.get("reason", ""),
-            model=model or "",
-            error=error,
-        )
+    record = FeedbackProposal(
+        id=pid,
+        event_id=proposal["event_id"],
+        created_at=now,
+        updated_at=now,
+        status=status,
+        scope=proposal["scope"],
+        type=proposal["type"],
+        confidence=proposal["confidence"],
+        rule=proposal["rule"],
+        reason=proposal.get("reason", ""),
+        model=model or "",
+        error=error,
     )
+    event = repository.get_event(record.event_id)
+    source_event = _enrich_event(repository, event.to_dict()) if event else None
     if status == "approved":
-        add_rule(
-            db_path,
-            proposal["scope"],
-            proposal["type"],
-            proposal["rule"],
-            proposal["confidence"],
-            [proposal["event_id"], pid],
-        )
-    return next(item for item in list_proposals(db_path, status="", limit=100) if item["id"] == pid)
+        rule = _new_rule(record.scope, record.type, record.rule, record.confidence, [record.event_id, pid], now)
+        repository.store_approved_proposal(record, rule)
+    else:
+        repository.store_proposal(record)
+    return record.to_dict(source_event)
 
 
 def approve_proposal(db_path: str | Path, proposal_id: str, *, react: bool = False, gh_bin: str = "gh") -> dict[str, Any] | None:
