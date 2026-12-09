@@ -1217,25 +1217,62 @@ def test_dashboard_sse_retries_sqlite_contention_without_closing_stream(tmp_path
     assert "event: session_heartbeat" in recovered
 
 
-def test_dashboard_sse_does_not_hide_non_contention_database_errors(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("read_method", "error"),
+    [
+        ("job_session_events", "disk I/O error"),
+        ("job_session_transcript", "malformed database schema"),
+    ],
+)
+def test_dashboard_sse_ends_after_non_contention_database_error(tmp_path, monkeypatch, caplog, read_method, error):
     db = tmp_path / "bridge.sqlite3"
     q = JobQueue(db)
     job, _ = q.enqueue(notif(), Policy(trusted_orgs=["gisce"]))
+    q.add_session_event(job.id, "openclaw_stdout", "OpenClaw CLI output", "before storage failure")
+    original_read = getattr(DashboardQueries, read_method)
+    attempts = 0
 
+    def fail_second_poll(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        assert attempts <= 2, "SSE retried a non-contention database failure"
+        if attempts == 2:
+            raise sqlite3.OperationalError(error)
+        return original_read(*args, **kwargs)
+
+    async def skip_poll_delay(*args):
+        return False
+
+    monkeypatch.setattr(DashboardQueries, read_method, fail_second_poll)
+    monkeypatch.setattr("github_agent_bridge.backend._sleep_or_shutdown", skip_poll_delay)
+    client = TestClient(create_app(DashboardConfig(db=db, require_auth=False)))
+
+    response = client.get(f"/api/jobs/{job.id}/session/stream")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: session_event" in response.text
+    assert "before storage failure" in response.text
+    assert "session_heartbeat" not in response.text
+    assert error not in response.text
+    assert attempts == 2
+    logs = [record for record in caplog.records if record.name == "github_agent_bridge.backend" and record.exc_info]
+    assert len(logs) == 1
+    assert isinstance(logs[0].exc_info[1], sqlite3.OperationalError)
+    assert str(logs[0].exc_info[1]) == error
+
+
+def test_dashboard_sse_returns_503_if_job_lookup_fails_before_response(tmp_path, monkeypatch):
     def fail_read(*args, **kwargs):
-        raise sqlite3.OperationalError("malformed database schema")
+        raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(DashboardQueries, "job_session_events", fail_read)
+    monkeypatch.setattr(DashboardQueries, "job_session", fail_read)
+    client = TestClient(create_app(DashboardConfig(db=tmp_path / "bridge.sqlite3", require_auth=False)))
 
-    async def read_chunk():
-        stream = _session_stream_events(db, job.id, sleep_seconds=0)
-        try:
-            return await anext(stream)
-        finally:
-            await stream.aclose()
+    response = client.get("/api/jobs/1/session/stream")
 
-    with pytest.raises(sqlite3.OperationalError, match="malformed database schema"):
-        asyncio.run(read_chunk())
+    assert response.status_code == 503
+    assert response.json()["error"] == "database_unavailable"
 
 
 def test_dashboard_sse_stream_exits_when_shutdown_is_signaled(tmp_path):
