@@ -282,6 +282,34 @@ def test_enqueue_and_coalesce_same_work_key(tmp_path, monkeypatch):
     assert job1.trigger_actor_avatar_url == "https://github.com/Edu.png?size=80"
 
 
+@pytest.mark.parametrize("implementation_first", [False, True])
+def test_same_pr_keeps_review_and_implementation_jobs_separate(
+    tmp_path, monkeypatch, implementation_first
+):
+    monkeypatch.setattr(
+        "github_agent_bridge.actors.github_actor_details_for_context",
+        lambda ctx, *, gh_bin="gh": None,
+    )
+    q = JobQueue(tmp_path / "q.sqlite3")
+    review = notif(1, "<review@github.com>", BODY1)
+    work = notif(2, "<work@github.com>", BODY2.replace(" two ", " implementa això "))
+    first, second = (work, review) if implementation_first else (review, work)
+    first_job, _ = q.enqueue(first, policy())
+    second_job, state = q.enqueue(second, policy())
+
+    assert state == "enqueued"
+    assert first_job.id != second_job.id
+    jobs = {job.work_intent: job for job in (q.get(first_job.id), q.get(second_job.id))}
+    assert jobs["review_only"].context.comment_id == 10
+    assert jobs["work_allowed"].context.comment_id == 11
+
+    claimed = q.claim_next("worker-1")
+    assert claimed.id == first_job.id
+    assert q.claim_next("worker-2") is None
+    q.finish(claimed.id, "done", "completed")
+    assert q.claim_next("worker-2").id == second_job.id
+
+
 def test_enqueue_persists_source_timestamp_and_policy_noop_outcome(
     tmp_path, monkeypatch
 ):
