@@ -93,6 +93,15 @@ pending jobs until resume. Normal shutdown remains a separate operation and
 keeps the existing behavior of blocking an interrupted running job rather than
 automatically requeueing possible external side effects.
 
+If an acknowledgement or commit-status publisher exits with a fatal error,
+the executor shuts down and reports the publisher failure even when the main
+loop also fails. Main-loop and shutdown-write errors are included as
+secondary details when a background failure is reported. A SQLite disk I/O
+error is not retried as lock contention. If the shutdown write fails too,
+startup handles interrupted jobs without auto-requeueing them. A systemd
+restart does not repair storage; check filesystem capacity and host storage
+errors if the failure recurs.
+
 For systemd installs, set `GITHUB_AGENT_BRIDGE_WORK_INTENT` in the private env
 file read by the service:
 

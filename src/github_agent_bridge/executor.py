@@ -6,6 +6,7 @@ import signal
 import sqlite3
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .dispatch import GitHubClient, OpenClawDispatcher, RunMode
@@ -625,6 +626,12 @@ class ExecutorPool:
             self._set_worker_state(worker_id, "error", error=True)
             self._record_worker_failure(f"{worker_id}/heartbeat", exc)
 
+    def _run_support_loop(self, component: str, loop: Callable[[], None]) -> None:
+        try:
+            loop()
+        except BaseException as exc:
+            self._record_worker_failure(f"{self.executor_id}/{component}", exc)
+
     def _record_worker_failure(self, worker_id: str, exc: BaseException) -> None:
         with self._worker_failure_lock:
             self._worker_failures.append((worker_id, exc))
@@ -777,6 +784,8 @@ class ExecutorPool:
         previous_handlers = self._install_signal_handlers()
         worker_count = 1 if self.config.run_once or self.config.workers <= 1 else self.config.workers
         support_threads: list[threading.Thread] = []
+        run_error: Exception | None = None
+        cleanup_error: sqlite3.Error | None = None
         try:
             self.queue.delete_worker_heartbeats_except(self.executor_id)
             self.queue.block_running(
@@ -787,11 +796,18 @@ class ExecutorPool:
             self.queue.recover_commit_statuses()
             self.queue.set_state("executor_process_tracking_id", self.executor_id)
             self.queue.resize_executor(worker_count)
-            acknowledgement_thread = threading.Thread(target=self._acknowledgement_loop, daemon=False)
-            commit_status_thread = threading.Thread(target=self._commit_status_loop, daemon=False)
-            support_threads = [commit_status_thread, acknowledgement_thread]
-            for thread in support_threads:
+            for component, loop in (
+                ("commit-status", self._commit_status_loop),
+                ("acknowledgements", self._acknowledgement_loop),
+            ):
+                thread = threading.Thread(
+                    target=self._run_support_loop,
+                    args=(component, loop),
+                    name=f"gab-{component}",
+                    daemon=False,
+                )
                 thread.start()
+                support_threads.append(thread)
             self._reconcile_workers(worker_count)
             while not self.stop_event.is_set():
                 with self._worker_slots_lock:
@@ -811,23 +827,45 @@ class ExecutorPool:
                 self.stop_event.wait(self.config.resize_poll_seconds)
         except KeyboardInterrupt:
             self._request_shutdown()
+        except Exception as exc:
+            # Decide what to report after joins: a background failure can
+            # have triggered shutdown while this thread was also failing.
+            run_error = exc
         finally:
-            self._request_shutdown()
-            with self._worker_slots_lock:
-                slots = list(self._worker_slots.values())
-            for thread in [
-                *(slot.worker_thread for slot in slots),
-                *(slot.heartbeat_thread for slot in slots),
-                *support_threads,
-            ]:
-                thread.join()
-            self.queue.block_running(
-                "executor shutdown interrupted running job",
-                "The executor stopped before this job completed. It was blocked, not auto-requeued, to avoid duplicate external actions.",
-                locked_by=set(self._all_worker_ids),
-            )
-            self._restore_signal_handlers(previous_handlers)
-            self._release_executor_lock()
+            try:
+                self._request_shutdown()
+                with self._worker_slots_lock:
+                    slots = list(self._worker_slots.values())
+                for thread in [
+                    *(slot.worker_thread for slot in slots),
+                    *(slot.heartbeat_thread for slot in slots),
+                    *support_threads,
+                ]:
+                    thread.join()
+                try:
+                    self.queue.block_running(
+                        "executor shutdown interrupted running job",
+                        "The executor stopped before this job completed. It was blocked, not auto-requeued, to avoid duplicate external actions.",
+                        locked_by=set(self._all_worker_ids),
+                    )
+                except sqlite3.Error as exc:
+                    if not self._worker_failures and run_error is None:
+                        raise
+                    # Preserve the original fault if the shutdown write also
+                    # fails. Startup reconciles any remaining running jobs.
+                    cleanup_error = exc
+            finally:
+                self._restore_signal_handlers(previous_handlers)
+                self._release_executor_lock()
         if self._worker_failures:
             failures = ", ".join(f"{worker_id}: {type(exc).__name__}: {exc}" for worker_id, exc in self._worker_failures)
-            raise RuntimeError(f"executor worker terminated unexpectedly: {failures}")
+            error = RuntimeError(f"executor worker terminated unexpectedly: {failures}")
+            if run_error is not None:
+                error.add_note(f"Executor main loop failed: {type(run_error).__name__}: {run_error}")
+            if cleanup_error is not None:
+                error.add_note(f"Executor shutdown cleanup failed: {cleanup_error}")
+            raise error from self._worker_failures[0][1]
+        if run_error is not None:
+            if cleanup_error is not None:
+                run_error.add_note(f"Executor shutdown cleanup failed: {cleanup_error}")
+            raise run_error
