@@ -784,6 +784,7 @@ class ExecutorPool:
         previous_handlers = self._install_signal_handlers()
         worker_count = 1 if self.config.run_once or self.config.workers <= 1 else self.config.workers
         support_threads: list[threading.Thread] = []
+        run_error: Exception | None = None
         cleanup_error: sqlite3.Error | None = None
         try:
             self.queue.delete_worker_heartbeats_except(self.executor_id)
@@ -826,6 +827,10 @@ class ExecutorPool:
                 self.stop_event.wait(self.config.resize_poll_seconds)
         except KeyboardInterrupt:
             self._request_shutdown()
+        except Exception as exc:
+            # Decide what to report after joins: a background failure can
+            # have triggered shutdown while this thread was also failing.
+            run_error = exc
         finally:
             try:
                 self._request_shutdown()
@@ -844,7 +849,7 @@ class ExecutorPool:
                         locked_by=set(self._all_worker_ids),
                     )
                 except sqlite3.Error as exc:
-                    if not self._worker_failures:
+                    if not self._worker_failures and run_error is None:
                         raise
                     # Preserve the original fault if the shutdown write also
                     # fails. Startup reconciles any remaining running jobs.
@@ -855,6 +860,12 @@ class ExecutorPool:
         if self._worker_failures:
             failures = ", ".join(f"{worker_id}: {type(exc).__name__}: {exc}" for worker_id, exc in self._worker_failures)
             error = RuntimeError(f"executor worker terminated unexpectedly: {failures}")
+            if run_error is not None:
+                error.add_note(f"Executor main loop failed: {type(run_error).__name__}: {run_error}")
             if cleanup_error is not None:
                 error.add_note(f"Executor shutdown cleanup failed: {cleanup_error}")
             raise error from self._worker_failures[0][1]
+        if run_error is not None:
+            if cleanup_error is not None:
+                run_error.add_note(f"Executor shutdown cleanup failed: {cleanup_error}")
+            raise run_error

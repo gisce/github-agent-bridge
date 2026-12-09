@@ -1344,6 +1344,57 @@ def test_run_stops_when_outbox_claim_hits_fatal_storage_error(
     assert pool._executor_lock_file is None
 
 
+@pytest.mark.parametrize("publisher_fails", [False, True])
+def test_run_reports_worker_count_poll_failure_with_shutdown_write_failure(
+    tmp_path, monkeypatch, publisher_fails
+):
+    queue = JobQueue(tmp_path / "bridge.sqlite3")
+    pool = ExecutorPool(
+        queue, Policy(), RecordingDispatcher(), github=FakeGitHub(assigned=True),
+        config=ExecutorConfig(workers=1, idle_sleep_seconds=0.01),
+    )
+    publisher_error = sqlite3.OperationalError("publisher disk I/O error")
+    poll_error = sqlite3.OperationalError("worker count read failed")
+    poll_started = threading.Event()
+
+    def fail_claim(*args, **kwargs):
+        assert poll_started.wait(timeout=5)
+        raise publisher_error
+
+    def fail_poll(fallback):
+        if publisher_fails:
+            poll_started.set()
+            # The supervisor sets stop only after recording the publisher failure.
+            assert pool.stop_event.wait(timeout=5)
+        raise poll_error
+
+    original_block_running = queue.block_running
+
+    def fail_shutdown_cleanup(*args, **kwargs):
+        if "locked_by" in kwargs:
+            raise sqlite3.OperationalError("shutdown write failed")
+        return original_block_running(*args, **kwargs)
+
+    if publisher_fails:
+        monkeypatch.setattr(queue, "claim_acknowledgement", fail_claim)
+    monkeypatch.setattr(queue, "executor_worker_count", fail_poll)
+    monkeypatch.setattr(queue, "block_running", fail_shutdown_cleanup)
+
+    if publisher_fails:
+        with pytest.raises(
+            RuntimeError, match=r"/acknowledgements: OperationalError: publisher disk I/O error"
+        ) as exc_info:
+            pool.run()
+        assert exc_info.value.__cause__ is publisher_error
+        assert any("worker count read failed" in note for note in exc_info.value.__notes__)
+    else:
+        with pytest.raises(sqlite3.OperationalError, match="worker count read failed") as exc_info:
+            pool.run()
+        assert exc_info.value is poll_error
+    assert any("shutdown write failed" in note for note in exc_info.value.__notes__)
+    assert pool._executor_lock_file is None
+
+
 def test_acknowledgement_loop_does_not_hide_non_contention_database_errors(tmp_path, monkeypatch):
     queue = JobQueue(tmp_path / "bridge.sqlite3")
     pool = ExecutorPool(queue, Policy(), RecordingDispatcher())
