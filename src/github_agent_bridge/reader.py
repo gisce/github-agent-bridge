@@ -4,6 +4,7 @@ import email
 import imaplib
 import re
 import sqlite3
+import ssl
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -98,7 +99,7 @@ class ImapReader:
         for attempt in range(len(retry_delays) + 1):
             try:
                 return self._fetch_once()
-            except imaplib.IMAP4.abort:
+            except (imaplib.IMAP4.abort, ssl.SSLEOFError):
                 if attempt == len(retry_delays):
                     raise
                 time.sleep(retry_delays[attempt])

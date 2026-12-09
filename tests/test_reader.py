@@ -1,5 +1,7 @@
 import imaplib
 import sqlite3
+import ssl
+from unittest.mock import Mock
 
 import pytest
 
@@ -117,6 +119,40 @@ def test_fetch_once_raises_after_all_imap_retries(monkeypatch):
 
     assert connections == []
     assert sleeps == [1.0, 2.0]
+
+
+def test_fetch_once_reconnects_after_tls_eof_during_connect(monkeypatch):
+    mailbox = EmptyMailbox()
+    connect = Mock(side_effect=[ssl.SSLEOFError("unexpected EOF"), mailbox])
+    sleeps = []
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", connect)
+    monkeypatch.setattr(reader_module.time, "sleep", sleeps.append)
+
+    assert make_reader().fetch_once() == 0
+    assert connect.call_count == 2
+    assert sleeps == [1.0]
+    assert mailbox.logged_out
+
+
+@pytest.mark.parametrize(
+    ("error_type", "delays"),
+    [(ssl.SSLEOFError, [1.0, 2.0]), (ssl.SSLCertVerificationError, [])],
+)
+def test_fetch_once_surfaces_persistent_or_nonretryable_tls_errors(
+    monkeypatch, error_type, delays
+):
+    error = error_type("TLS connection failed")
+    connect = Mock(side_effect=error)
+    sleeps = []
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", connect)
+    monkeypatch.setattr(reader_module.time, "sleep", sleeps.append)
+
+    with pytest.raises(error_type) as caught:
+        make_reader().fetch_once()
+
+    assert caught.value is error
+    assert connect.call_count == len(delays) + 1
+    assert sleeps == delays
 
 
 def github_message(message_id, body):
