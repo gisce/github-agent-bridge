@@ -546,7 +546,7 @@ def cmd_feedback_learn(args: argparse.Namespace) -> int:
         fallback_to_default_model=policy.feedback_learning.fallback_to_default_model,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return 1 if "storage_error" in result else 0
 
 
 def cmd_feedback_proposals(args: argparse.Namespace) -> int:
