@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.88.9 (2026-12-11)
+
+### Bug Fixes
+
+- Keep dashboard job subjects readable alongside long links
+  ([`f542544`](https://github.com/gisce/github-agent-bridge/commit/f542544d6dc9714cdc90c002e68c2de9db92f0d4))
+
+
 ## v0.88.8 (2026-12-09)
 
 ### Bug Fixes
