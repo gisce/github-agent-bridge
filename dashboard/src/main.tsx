@@ -4465,7 +4465,7 @@ function JobDetail({ job, session, sessionEvents, transcript, now, compact = fal
           <ActorLabel actor={job.trigger_actor} avatarUrl={job.trigger_actor_avatar_url} framed />
           <span className="min-w-0 break-words font-mono text-xs text-muted [overflow-wrap:anywhere]">{job.work_key}</span>
         </div>
-        <div className="grid min-w-0 gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(280px,auto)] lg:items-start">
+        <div className="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start">
           <p className="min-w-0 break-words text-sm text-muted [overflow-wrap:anywhere]">{job.subject}</p>
           <div className="grid min-w-0 gap-1">
             <h3 className="text-xs font-semibold text-muted">GitHub links</h3>

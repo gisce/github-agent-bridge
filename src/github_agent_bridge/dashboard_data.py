@@ -249,7 +249,12 @@ def job_summary(row: sqlite3.Row) -> dict[str, Any]:
         "finished_at": row["finished_at"],
         "queue_wait_seconds": duration_seconds(row["created_at"], row["started_at"]) if row["started_at"] else None,
         "runtime_seconds": duration_seconds(row["started_at"], row["finished_at"]),
-        "github_urls": context.get("urls", []),
+        # Notification footer actions are not links to the job's GitHub work.
+        "github_urls": [
+            url
+            for url in context.get("urls", [])
+            if not url.startswith("https://github.com/notifications/unsubscribe-auth/")
+        ],
         "model_route": parse_model_route_detail(row_get(row, "model_route_detail")),
         "intent_classifier": intent_classifier_summary(metadata),
     }
