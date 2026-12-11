@@ -106,6 +106,21 @@ def test_dashboard_status_is_read_only_and_lists_recent_jobs(tmp_path):
     }
 
 
+def test_dashboard_job_links_exclude_email_unsubscribe_actions(tmp_path):
+    db = tmp_path / "bridge.sqlite3"
+    comment_url = "https://github.com/gisce/erp/pull/1#issuecomment-10"
+    pull_url = "https://github.com/gisce/erp/pull/1"
+    unsubscribe_url = "https://github.com/notifications/unsubscribe-auth/" + "x" * 512
+    job, _ = JobQueue(db).enqueue(
+        notif(body=f"@pilipilisbot {pull_url} {comment_url} {unsubscribe_url}"),
+        Policy(trusted_orgs=["gisce"]),
+    )
+    client = TestClient(create_app(DashboardConfig(db=db, require_auth=False)))
+
+    assert client.get("/api/jobs").json()["jobs"][0]["github_urls"] == [comment_url, pull_url]
+    assert client.get(f"/api/jobs/{job.id}").json()["job"]["github_urls"] == [comment_url, pull_url]
+
+
 def test_dashboard_status_reports_configured_public_url(tmp_path):
     app = create_app(DashboardConfig(db=tmp_path / "bridge.sqlite3", require_auth=False, public_url="https://bridge.example.com/"))
     client = TestClient(app)
