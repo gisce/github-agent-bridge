@@ -57,7 +57,7 @@ Important invariants:
 
 1. Each input must durably persist or explicitly handle an event before advancing its cursor or acknowledging enqueue.
 2. Transport receipt ids (`Message-ID` or `X-GitHub-Delivery`) are idempotent, and matching cross-source receipts must not create duplicate jobs.
-3. Active jobs with the same `work_key` (`owner/repo#number`) must coalesce instead of running concurrently.
+3. Jobs with the same `work_key` (`owner/repo#number`) never run concurrently. Coalescing must not combine jobs with different work intents.
 4. Different `work_key`s may run in parallel.
 5. `shadow` and `dry-run` modes must not call GitHub or OpenClaw.
 6. `review_only` work uses a shorter timeout and must not ask agents to modify code.
