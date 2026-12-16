@@ -821,7 +821,17 @@ def test_learn_from_events_can_fail_closed_when_model_override_is_not_allowed(tm
 
 
 @pytest.mark.parametrize("classifier_fails", [True, False])
-def test_feedback_learn_stops_on_sqlite_full(tmp_path, monkeypatch, capsys, classifier_fails):
+@pytest.mark.parametrize(
+    ("error_code", "error_message"),
+    [
+        (sqlite3.SQLITE_FULL, "database or disk is full"),
+        (sqlite3.SQLITE_IOERR, "disk I/O error"),
+        (sqlite3.SQLITE_IOERR_WRITE, "disk I/O error"),
+    ],
+)
+def test_feedback_learn_stops_on_sqlite_storage_failure(
+    tmp_path, monkeypatch, capsys, classifier_fails, error_code, error_message
+):
     db = tmp_path / "q.sqlite3"
     policy = tmp_path / "policy.json"
     policy.write_text('{"feedbackLearning": {"enabled": true}}')
@@ -851,8 +861,8 @@ def test_feedback_learn_stops_on_sqlite_full(tmp_path, monkeypatch, capsys, clas
 
     def fail_write(self, proposal):
         writes.append((proposal.event_id, proposal.status))
-        exc = sqlite3.OperationalError("database or disk is full")
-        exc.sqlite_errorcode = sqlite3.SQLITE_FULL
+        exc = sqlite3.OperationalError(error_message)
+        exc.sqlite_errorcode = error_code
         raise exc
 
     monkeypatch.setattr(feedback, "classify_event_with_llm", classify)
@@ -862,7 +872,7 @@ def test_feedback_learn_stops_on_sqlite_full(tmp_path, monkeypatch, capsys, clas
     assert classified == pending_ids[:1]
     assert writes == [(classified[0], "error" if classifier_fails else "rejected")]
     result = json.loads(capsys.readouterr().out)
-    expected_error = {"event_id": classified[0], "error": "database or disk is full"}
+    expected_error = {"event_id": classified[0], "error": error_message}
     if classifier_fails:
         expected_error["original_error"] = "OpenClaw log file append failed"
     assert result["storage_error"] == expected_error

@@ -484,6 +484,14 @@ def react_to_feedback_event(db_path: str | Path, event_id: str, gh_bin: str = "g
     return react_to_feedback_comment(event, gh_bin=gh_bin)
 
 
+def _is_sqlite_storage_failure(exc: Exception) -> bool:
+    if not isinstance(exc, sqlite3.Error):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    # The low byte is the primary result code, also for e.g. SQLITE_IOERR_WRITE.
+    return isinstance(code, int) and (code & 0xFF) in {sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR}
+
+
 def learn_from_events(
     db_path: str | Path,
     openclaw_bin: str = "openclaw",
@@ -539,7 +547,7 @@ def learn_from_events(
             if stored["status"] == "approved" and react_to_feedback_comment(event, gh_bin=gh_bin):
                 reacted += 1
         except Exception as exc:
-            if isinstance(exc, sqlite3.Error) and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            if _is_sqlite_storage_failure(exc):
                 storage_error = {"event_id": event["id"], "error": str(exc)}
                 break
             fallback = {
@@ -554,7 +562,7 @@ def learn_from_events(
             try:
                 proposals.append(store_proposal(db_path, fallback, auto_approve_confidence, model=model or "", error=str(exc)))
             except sqlite3.Error as store_exc:
-                if getattr(store_exc, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
+                if not _is_sqlite_storage_failure(store_exc):
                     raise
                 storage_error = {
                     "event_id": event["id"],
