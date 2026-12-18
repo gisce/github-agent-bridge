@@ -157,13 +157,13 @@ class IngestionRepository:
                     ),
                 )
                 existing = con.execute(
-                    f"SELECT * FROM jobs WHERE work_key=? AND status IN ({','.join('?' for _ in COALESCE_STATUSES)}) ORDER BY id LIMIT 1",
-                    (ctx.work_key, *COALESCE_STATUSES),
+                    f"SELECT * FROM jobs WHERE work_key=? AND work_intent=? AND status IN ({','.join('?' for _ in COALESCE_STATUSES)}) ORDER BY id LIMIT 1",
+                    (ctx.work_key, request.work_intent, *COALESCE_STATUSES),
                 ).fetchone()
                 if existing is None and request.decision == "auto_trusted":
                     running_rows = con.execute(
-                        "SELECT * FROM jobs WHERE work_key=? AND status='running' ORDER BY id",
-                        (ctx.work_key,),
+                        "SELECT * FROM jobs WHERE work_key=? AND work_intent=? AND status='running' ORDER BY id",
+                        (ctx.work_key, request.work_intent),
                     ).fetchall()
                     event_identity = semantic_event_identity(
                         request.action, ctx, actor.login if actor else None
