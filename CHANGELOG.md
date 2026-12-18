@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.88.10 (2026-12-18)
+
+### Bug Fixes
+
+- Preserve work intent when coalescing queue jobs
+  ([`1c8715c`](https://github.com/gisce/github-agent-bridge/commit/1c8715cec5af2e8046beed44a48c9e3ae9091576))
+
+
 ## v0.88.9 (2026-12-11)
 
 ### Bug Fixes
