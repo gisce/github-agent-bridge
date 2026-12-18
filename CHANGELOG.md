@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.88.11 (2026-12-18)
+
+### Bug Fixes
+
+- Preserve feedback errors on SQLite I/O failure
+  ([`9e6acf7`](https://github.com/gisce/github-agent-bridge/commit/9e6acf73886d82f1e61b61446249762cbdd57752))
+
+
 ## v0.88.10 (2026-12-18)
 
 ### Bug Fixes
