@@ -7,6 +7,8 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from github_agent_bridge import monitor_alert
 
 
@@ -31,12 +33,63 @@ def make_config(tmp_path: Path) -> monitor_alert.AlertConfig:
     )
 
 
-def test_should_send_alert_persists_and_throttles(tmp_path):
+def test_should_send_alert_throttles_only_a_matching_sent_alert(tmp_path):
     state_file = tmp_path / "monitor-alert.state"
 
     assert monitor_alert.should_send_alert(state_file, "boom", resend_seconds=900, now=1000) is True
+    monitor_alert.save_state(state_file, "boom", 1000)
     assert monitor_alert.should_send_alert(state_file, "boom", resend_seconds=900, now=1500) is False
     assert monitor_alert.should_send_alert(state_file, "boom", resend_seconds=900, now=2001) is True
+
+
+def test_send_alert_bounds_utf8_payload_and_keeps_capacity_warning(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    sent = []
+    warning = "- [monitor.database_filesystem_low] database filesystem low space: 1.9 GiB available"
+    output = f"ALERT github-agent-bridge\n{warning}\n- running detail: " + "🔥" * 50_000
+
+    def fake_run(args, *, check):
+        assert check is True
+        # Exercise the actual subprocess boundary without calling OpenClaw.
+        payload = args[args.index("--message") + 1]
+        subprocess.run([sys.executable, "-c", "pass", payload], check=True)
+        sent.append(payload)
+
+    monkeypatch.setattr(monitor_alert, "_run", fake_run)
+    monitor_alert.send_alert(config, output, "")
+
+    assert len(sent) == 1
+    assert warning in sent[0]
+    assert len(sent[0].encode("utf-8")) <= 3500
+    assert "journalctl --user -u github-agent-bridge-monitor.service" in sent[0]
+    assert "\ufffd" not in sent[0]
+
+
+def test_main_retries_a_failed_send_without_throttling(tmp_path, monkeypatch):
+    config = make_config(tmp_path)
+    attempts = []
+
+    def send_alert(config, output, unlock_output):
+        attempts.append(output)
+        if len(attempts) == 1:
+            raise OSError(errno.E2BIG, "Argument list too long")
+
+    monkeypatch.setattr(monitor_alert.AlertConfig, "from_env", lambda: config)
+    monkeypatch.setattr(
+        monitor_alert,
+        "run_monitor",
+        lambda config: subprocess.CompletedProcess([], 2, "database filesystem low space\n"),
+    )
+    monkeypatch.setattr(monitor_alert, "maybe_unlock_stale", lambda config, output: "")
+    monkeypatch.setattr(monitor_alert, "send_alert", send_alert)
+
+    with pytest.raises(OSError, match="Argument list too long"):
+        monitor_alert.main()
+
+    assert not config.state_file.exists()
+    assert monitor_alert.main() == 2  # retry succeeds
+    assert monitor_alert.main() == 2  # subsequent notification is throttled
+    assert len(attempts) == 2
 
 
 def test_main_throttles_changing_low_space_readings_by_stable_alert_identity(tmp_path, monkeypatch):

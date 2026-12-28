@@ -22,6 +22,10 @@ from .monitor import (
 from .observability import configure_sentry
 
 
+# Keep a single notification safely below CLI and chat message size limits.
+_MAX_ALERT_BYTES = 3500
+
+
 def _default_bridge_bin() -> str:
     """Resolve the bridge CLI installed beside this monitor entry point."""
     monitor_bin = shutil.which(sys.argv[0]) or sys.argv[0]
@@ -529,31 +533,22 @@ def _structured_monitor_output(raw_output: str) -> tuple[str, str | None]:
     return report.text() + "\n", identity
 
 
-def should_send_alert(
-    path: Path,
-    output: str,
-    resend_seconds: int,
-    now: int | None = None,
-    *,
-    identity: str | None = None,
-) -> bool:
-    now = int(time.time() if now is None else now)
-    alert_hash = hashlib.sha256((identity or output).encode("utf-8")).hexdigest()
+def should_send_alert(path: Path, alert_hash: str, resend_seconds: int, now: int) -> bool:
     try:
         last_hash, last_ts = load_state(path)
     except (OSError, ValueError) as exc:
         print(f"warning: failed to load monitor alert resend state {path}: {exc}", file=sys.stderr)
-        last_hash, last_ts = "", 0
-    if alert_hash == last_hash and (now - last_ts) < resend_seconds:
-        return False
-    try:
-        save_state(path, alert_hash, now)
-    except OSError as exc:
-        print(f"warning: failed to save monitor alert resend state {path}: {exc}", file=sys.stderr)
-    return True
+        return True
+    return alert_hash != last_hash or (now - last_ts) >= resend_seconds
 
 
 def send_alert(config: AlertConfig, output: str, unlock_output: str) -> None:
+    message = f"GitHub bridge ALERTA\n\n{output}\n\n{unlock_output}"
+    encoded = message.encode("utf-8")
+    if len(encoded) > _MAX_ALERT_BYTES:
+        suffix = "\n\n[Truncated; full report: journalctl --user -u github-agent-bridge-monitor.service]"
+        budget = _MAX_ALERT_BYTES - len(suffix.encode("utf-8"))
+        message = encoded[:budget].decode("utf-8", errors="ignore") + suffix
     _run(
         [
             _expand(config.openclaw_bin),
@@ -564,8 +559,9 @@ def send_alert(config: AlertConfig, output: str, unlock_output: str) -> None:
             "--target",
             config.target,
             "--message",
-            f"GitHub bridge ALERTA\n\n{output}\n\n{unlock_output}",
-        ]
+            message,
+        ],
+        check=True,
     )
 
 
@@ -594,15 +590,15 @@ def main(argv: list[str] | None = None) -> int:
     if unlock_output:
         print(unlock_output, end="" if unlock_output.endswith("\n") else "\n")
 
-    if not should_send_alert(
-        config.state_file,
-        output,
-        config.resend_seconds,
-        identity=alert_identity,
-    ):
+    alert_hash = hashlib.sha256((alert_identity or output).encode("utf-8")).hexdigest()
+    if not should_send_alert(config.state_file, alert_hash, config.resend_seconds, int(time.time())):
         return monitor_proc.returncode
 
     send_alert(config, output, unlock_output)
+    try:
+        save_state(config.state_file, alert_hash, int(time.time()))
+    except OSError as exc:
+        print(f"warning: failed to save monitor alert resend state {config.state_file}: {exc}", file=sys.stderr)
     return monitor_proc.returncode
 
 

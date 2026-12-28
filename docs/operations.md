@@ -194,6 +194,10 @@ GITHUB_AGENT_BRIDGE_DATABASE_FREE_WARN_BYTES=5368709120
 GITHUB_AGENT_BRIDGE_DATABASE_FREE_WARN_PERCENT=10
 ```
 
+Chat notifications are limited to 3,500 UTF-8 bytes. The full report remains in
+`journalctl --user -u github-agent-bridge-monitor.service`. A failed delivery
+does not start the resend cooldown, so the next monitor pass can try again.
+
 By default the monitor command also writes bounded observability rows to the
 bridge database:
 
